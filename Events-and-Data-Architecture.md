@@ -1,0 +1,26 @@
+<html><body>
+<!--StartFragment--><html><head></head><body><h1>Events and Data Architecture</h1>
+<p>This page goes deeper on the Observer-pattern material introduced in [[Design-Patterns]] — specifically, why there are three overlapping event mechanisms and how the ScriptableObject data layer fits in.</p>
+<h2>The three event mechanisms, and when each is used</h2>
+
+Mechanism | Example | Best for
+-- | -- | --
+EventsManager singleton (event Action<...> + UnityEvent) | EventsManager.instance.OnParry(...) | Global, game-wide notifications (parry, boss defeated, scene transitions, ability-window lock/unlock)
+Static events on individual components | HurtBox.recievedCollision, HitBox.collision, CombatController.onEnterTargetAttackState | Tightly-scoped combat notifications between components that are already conceptually paired (hitbox ↔ hurtbox)
+ScriptableObject GameEvent channels | ScriptableObjects/Events/GameEvent.cs | Fully decoupled cross-system signals authorable in the Inspector without code changes
+
+
+<p>Practically: if you're wiring up <strong>combat feedback</strong> (hit reactions, camera shake, VFX), follow the <code>HitBox</code>/<code>HurtBox</code> static-event chain — that's where <code>CombatController.ApplyDamagedLogic</code> and <code>HurtBox.ApplyCollision</code>'s camera-shake logic already hook in. If you're wiring up a <strong>game-state</strong> notification (something that isn't specific to one combat interaction — a boss defeat, a scene load), <code>EventsManager</code> is the established home; most of its methods are simple <code>Invoke()</code> wrappers other systems already call into (<code>OnBossSpawn</code> isn't handled directly, but <code>onBossDefeated</code>, <code>onLoadWarning</code>, <code>onLoadBoss</code>, <code>onPlayerDefeated</code>, <code>loadSphereEvent</code> all follow the same shape). The <code>GameEvent</code>/<code>IGameEventListener</code> pair is present but lightly used — worth reaching for if you want a signal designers can wire up entirely in the Inspector, since <code>UnityGameEventListener</code> needs no code to hook a response to an event asset.</p>
+<p><code>EventsManager</code> is also a <strong>singleton</strong> in the classic (if debated) sense — <code>Awake()</code> sets <code>instance = this</code> and destroys any duplicate. Nystrom's own Command chapter notes in passing that stateless command objects are sometimes made singletons and jokes that "friends don't let friends create singletons" — worth keeping in mind if <code>EventsManager</code> ever needs to support more than one active game session (e.g. split-screen with independent state) rather than one global instance. Right now it also doubles as a general-purpose service locator (holds <code>AIDirector</code>, <code>GameData</code>, skybox materials, screen references) beyond just event dispatch, which is worth knowing if you're hunting for where some cross-cutting reference lives.</p>
+<h2>The <code>ScriptableObjects/</code> data layer</h2>
+<p>Beyond the <code>GameEvent</code> event channels, <code>ScriptableObjects/</code> holds most of the game's shared <em>configuration</em> data as assets rather than hardcoded values:</p>
+<ul>
+<li><strong>Ability/attack tuning</strong>: <code>AbilityComponent</code>, <code>MeleeAttackComponent</code> (subclass), <code>CollisionComponent</code>, <code>AnimationComponent</code>, <code>AudioComponent</code>, <code>ScreenShakeComponent</code>, <code>CameraSettings</code> — see [[Design-Patterns]] → Flyweight for how these get shared across instances.</li>
+<li><strong>World/run data</strong>: <code>GameData</code> (referenced by <code>EventsManager.UpdateGameData()</code>, tracks <code>currentScene</code>), <code>AIUnit</code>, <code>Wave</code>, <code>LevelAsset</code>, <code>Score</code>, <code>Powerup</code>.</li>
+<li><strong>Weapons</strong>: <code>WeaponComponent</code> (float/vibrate tuning consumed by <code>ModularWeapon</code>).</li>
+</ul>
+<p>The consistent idea across all of these: gameplay tuning is authored as an asset, not a magic number buried in a script, and multiple runtime instances reference the same asset rather than each carrying their own copy.</p>
+<h2>A practical implication</h2>
+<p>Because <code>AbilityComponent</code>/<code>MeleeAttackComponent</code> instances are shared assets, they're implicitly meant to be treated as <strong>read-only at runtime</strong> (Nystrom's chapter makes the same point about flyweights generally — shared state is normally immutable so mutating it doesn't leak across every instance sharing it). Nothing in the current code enforces that with <code>readonly</code>/<code>const</code> — it's a convention, not a compiler-checked rule — so if you're debugging a case where one ability's behavior seems to be "bleeding" into another, check whether some code path is writing to fields on the shared <code>AbilityComponent</code> asset directly instead of copying values out to per-instance state first.</p></body></html><!--EndFragment-->
+</body>
+</html>
